@@ -36,6 +36,9 @@ if (!/^[A-Za-z0-9_-]{1,64}$/.test(sessionCookie)) {
 if (process.env.MP_EXPECT_LIVE !== undefined && !['true', 'false'].includes(process.env.MP_EXPECT_LIVE)) {
   throw new Error('MP_EXPECT_LIVE deve ser exatamente true ou false.');
 }
+if (isProduction && process.env.MP_EXPECT_LIVE === 'false') {
+  throw new Error('MP_EXPECT_LIVE=false nÃ£o pode ser usado em produÃ§Ã£o; isso permitiria validar pagamentos de teste.');
+}
 if (isProduction) {
   let publicUrl;
   try {
@@ -134,6 +137,7 @@ const productSchema = z.object({
   compareAtCents: z.number().int().min(1).max(100_000_000).nullable().default(null),
   stock: z.number().int().min(0).max(100_000),
   imageUrl: z.string().trim().max(2048).nullable().default(null),
+  imageUrls: z.array(z.string().trim().max(2048)).max(10).default([]),
   active: z.boolean().default(true),
 }).refine((item) => item.compareAtCents === null || item.compareAtCents >= item.priceCents, {
   message: 'O preço promocional deve ser menor que o preço original.',
@@ -164,7 +168,7 @@ const paymentAttemptSchema = z.object({
   formData: z.object({
     token: z.string().trim().min(1).max(512),
     payment_method_id: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/).refine((value) => value.toLowerCase() !== 'pix'),
-    installments: z.number().int().min(1).max(24),
+    installments: z.number().int().min(1).max(12),
     issuer_id: z.union([z.string().regex(/^\d{1,20}$/), z.number().int().positive()]).optional(),
     payer: z.object({
       identification: z.object({ type: z.enum(['CPF', 'CNPJ']), number: z.string().regex(/^\d{11}$|^\d{14}$/) }),
@@ -213,6 +217,7 @@ function productDto(row) {
     compareAtCents: row.compare_at_cents === null ? null : Number(row.compare_at_cents),
     stock: Number(row.stock),
     imageUrl: row.image_url,
+    images: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : (row.image_url ? [row.image_url] : []),
     active: row.active,
     featuredPosition: row.featured_position === null ? null : Number(row.featured_position),
     catalogPosition: Number(row.catalog_position),
@@ -654,6 +659,24 @@ app.post('/api/orders', requireUser, checkoutLimiter, async (req, res) => {
         eventKey: `order-created:${orderId}`, recipient: req.user.email, template: 'order-created',
         payload: { name: req.user.name, orderId, totalCents, accountUrl: `${process.env.APP_URL}/#conta` },
       });
+      const orderNotificationEmail = process.env.ORDER_NOTIFICATION_EMAIL || process.env.ADMIN_EMAIL;
+      if (orderNotificationEmail) await enqueueEmail(client, {
+        eventKey: `new-order-admin:${orderId}`,
+        recipient: normalizeEmail(orderNotificationEmail),
+        template: 'new-order-admin',
+        payload: {
+          orderId,
+          totalCents,
+          customerName: req.user.name,
+          customerEmail: req.user.email,
+          shippingAddress: `${data.shippingAddress.street}, ${data.shippingAddress.number}${data.shippingAddress.district ? ` · ${data.shippingAddress.district}` : ''} · ${data.shippingAddress.city}/${data.shippingAddress.state} · CEP ${data.shippingAddress.postalCode}`,
+          items: orderItems.map(({ product, quantity }) => ({
+            name: product.name,
+            quantity,
+            totalCents: Number(product.price_cents) * quantity,
+          })),
+        },
+      });
       return { order: { id: orderId, total_cents: totalCents, reservation_expires_at: insertedOrder.reservation_expires_at }, items: orderItems.map(({ product, quantity }) => ({
         product_id: product.id,
         product_name: product.name,
@@ -907,7 +930,8 @@ app.put('/api/admin/featured', requireUser, requireAdmin, async (req, res) => {
 
 app.post('/api/admin/products', requireUser, requireAdmin, async (req, res) => {
   const data = parse(productSchema, req.body);
-  if (data.imageUrl && !/^https:\/\//i.test(data.imageUrl) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(data.imageUrl)) {
+  const imageUrls = data.imageUrls.length ? data.imageUrls : (data.imageUrl ? [data.imageUrl] : []);
+  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url))) {
     return res.status(400).json({ error: 'Envie uma imagem ou use um endereço HTTPS.' });
   }
   const id = randomUUID();
@@ -915,9 +939,9 @@ app.post('/api/admin/products', requireUser, requireAdmin, async (req, res) => {
     await client.query('SELECT pg_advisory_xact_lock(731904251)');
     const { rows: [position] } = await client.query('SELECT COALESCE(MAX(catalog_position), 0) + 1 AS next_position FROM products');
     return client.query(
-      `INSERT INTO products (id, name, category, description, price_cents, compare_at_cents, stock, image_url, active, catalog_position)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text, $9::boolean, $10) RETURNING *`,
-      [id, data.name, data.category, data.description, data.priceCents, data.compareAtCents, data.stock, data.imageUrl, data.active, Number(position.next_position)],
+      `INSERT INTO products (id, name, category, description, price_cents, compare_at_cents, stock, image_url, image_urls, active, catalog_position)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text, $9::text[], $10::boolean, $11) RETURNING *`,
+      [id, data.name, data.category, data.description, data.priceCents, data.compareAtCents, data.stock, imageUrls[0] || null, imageUrls, data.active, Number(position.next_position)],
     );
   });
   res.status(201).json(productDto(rows[0]));
@@ -925,16 +949,17 @@ app.post('/api/admin/products', requireUser, requireAdmin, async (req, res) => {
 
 app.put('/api/admin/products/:id', requireUser, requireAdmin, async (req, res) => {
   const data = parse(productSchema, req.body);
-  if (data.imageUrl && !/^https:\/\//i.test(data.imageUrl) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(data.imageUrl)) {
+  const imageUrls = data.imageUrls.length ? data.imageUrls : (data.imageUrl ? [data.imageUrl] : []);
+  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url))) {
     return res.status(400).json({ error: 'Envie uma imagem ou use um endereço HTTPS.' });
   }
   const { rows } = await pool.query(
     `UPDATE products SET name=$2, category=$3, description=$4, price_cents=$5,
-       compare_at_cents=$6, stock=$7, image_url=$8::text, active=$9::boolean,
-       featured_position=CASE WHEN $9::boolean=TRUE AND $8::text IS NOT NULL THEN featured_position ELSE NULL END,
+       compare_at_cents=$6, stock=$7, image_url=$8::text, image_urls=$9::text[], active=$10::boolean,
+       featured_position=CASE WHEN $10::boolean=TRUE AND $8::text IS NOT NULL THEN featured_position ELSE NULL END,
        updated_at=NOW()
      WHERE id=$1 RETURNING *`,
-    [req.params.id, data.name, data.category, data.description, data.priceCents, data.compareAtCents, data.stock, data.imageUrl, data.active],
+    [req.params.id, data.name, data.category, data.description, data.priceCents, data.compareAtCents, data.stock, imageUrls[0] || null, imageUrls, data.active],
   );
   if (!rows[0]) return res.status(404).json({ error: 'Figure não encontrada.' });
   res.json(productDto(rows[0]));
@@ -948,19 +973,26 @@ app.delete('/api/admin/products/:id', requireUser, requireAdmin, async (req, res
 
 app.delete('/api/admin/products/:id/permanent', requireUser, requireAdmin, async (req, res) => {
   const removed = await inTransaction(async (client) => {
-    const { rows: [product] } = await client.query('SELECT image_url FROM products WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const { rows: [product] } = await client.query('SELECT image_url, image_urls FROM products WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!product) return null;
     await client.query('DELETE FROM products WHERE id=$1', [req.params.id]);
-    if (!product.image_url || !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(product.image_url)) return null;
-    const { rows: [otherReference] } = await client.query('SELECT 1 FROM products WHERE image_url=$1 LIMIT 1', [product.image_url]);
-    return otherReference ? null : path.basename(product.image_url);
+    const candidates = [...new Set([product.image_url, ...(product.image_urls || [])])]
+      .filter((url) => url && /^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url));
+    const unreferenced = [];
+    for (const url of candidates) {
+      const { rowCount } = await client.query(
+        'SELECT 1 FROM products WHERE image_url=$1 OR $1=ANY(image_urls) LIMIT 1', [url],
+      );
+      if (!rowCount) unreferenced.push(path.basename(url));
+    }
+    return unreferenced;
   });
   if (removed === null) {
     const { rowCount } = await pool.query('SELECT 1 FROM products WHERE id=$1', [req.params.id]);
     if (rowCount) return res.status(404).json({ error: 'Figure nao encontrada.' });
   }
-  if (removed) {
-    try { await unlink(path.join(uploadsDir, removed)); }
+  for (const filename of removed || []) {
+    try { await unlink(path.join(uploadsDir, filename)); }
     catch (error) { if (error.code !== 'ENOENT') console.error('[aether] Could not remove unreferenced product image.'); }
   }
   res.sendStatus(204);

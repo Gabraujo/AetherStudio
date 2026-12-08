@@ -116,9 +116,13 @@ function ProductDetail({ productId, user, onBack, onAddToCart, onLogin, notify }
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setActiveImageIndex(0);
+    setLightboxOpen(false);
     setLoadingDetail(true);
     setLoadError('');
     api(`/api/products/${productId}`)
@@ -133,6 +137,22 @@ function ProductDetail({ productId, user, onBack, onAddToCart, onLogin, notify }
       .finally(() => { if (active) setLoadingDetail(false); });
     return () => { active = false; };
   }, [productId, user?.id]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setLightboxOpen(false);
+      if (event.key === 'ArrowLeft') setActiveImageIndex((index) => Math.max(0, index - 1));
+      if (event.key === 'ArrowRight') setActiveImageIndex((index) => Math.min((detail?.product.images?.length || 1) - 1, index + 1));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [lightboxOpen, detail]);
 
   async function submitReview(event) {
     event.preventDefault();
@@ -152,10 +172,14 @@ function ProductDetail({ productId, user, onBack, onAddToCart, onLogin, notify }
   if (loadError || !detail) return <section className="product-detail-state" role="alert"><p>{loadError || 'Não foi possível encontrar esta figure.'}</p><button className="secondary" onClick={onBack}>Voltar ao catálogo</button></section>;
 
   const { product } = detail;
+  const images = product.images?.length ? product.images : (product.imageUrl ? [product.imageUrl] : []);
+  const activeImage = images[activeImageIndex] || images[0];
   return <section className="product-detail-page">
     <button type="button" className="product-back" onClick={onBack}>← Voltar ao catálogo</button>
     <div className="product-detail-grid">
-      <div className="product-detail-image">{product.imageUrl ? <img src={product.imageUrl} alt={product.name}/> : <span className="sphere"/>}{product.stock === 0 && <span className="sold-out">ESGOTADO</span>}</div>
+      <div className="product-detail-gallery"><button type="button" className="product-detail-image" onClick={() => activeImage && setLightboxOpen(true)} aria-label="Ampliar imagem da figure">
+        {activeImage ? <img src={activeImage} alt={`${product.name} · imagem ${activeImageIndex + 1}`}/> : <span className="sphere"/>}{product.stock === 0 && <span className="sold-out">ESGOTADO</span>}{activeImage && <span className="image-zoom-hint">Clique para ampliar</span>}
+      </button>{images.length > 1 && <div className="product-gallery-thumbnails" aria-label="Imagens do produto">{images.map((imageUrl, index) => <button type="button" key={`${imageUrl}-${index}`} className={activeImageIndex === index ? 'active' : ''} onClick={() => setActiveImageIndex(index)} aria-label={`Ver imagem ${index + 1}`} aria-pressed={activeImageIndex === index}><img src={imageUrl} alt=""/></button>)}</div>}</div>
       <div className="product-detail-copy">
         <span className="eyebrow">{product.category} · AETHER STUDIO</span>
         <h1>{product.name}</h1>
@@ -178,6 +202,13 @@ function ProductDetail({ productId, user, onBack, onAddToCart, onLogin, notify }
       {!user && <button type="button" className="switch-auth review-login" onClick={onLogin}>Entrar na minha conta</button>}
       {detail.reviews.length ? <div className="review-list">{detail.reviews.map((review) => <article className="review-card" key={review.id}><div className="review-card-top"><div><b>{review.authorName}</b><RatingStars rating={review.rating}/></div><time dateTime={review.createdAt}>{new Date(review.createdAt).toLocaleDateString('pt-BR')}</time></div><p>{review.comment}</p></article>)}</div> : <p className="review-empty">Esta figure ainda não recebeu avaliações. Seja a primeira pessoa a compartilhar sua experiência após a compra.</p>}
     </section>
+    {lightboxOpen && activeImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label={`Imagem ampliada de ${product.name}`} onClick={() => setLightboxOpen(false)}>
+      <button type="button" className="image-lightbox-close" onClick={() => setLightboxOpen(false)} aria-label="Fechar imagem">×</button>
+      {images.length > 1 && <button type="button" className="image-lightbox-nav previous" onClick={(event) => { event.stopPropagation(); setActiveImageIndex((index) => (index - 1 + images.length) % images.length); }} aria-label="Imagem anterior">‹</button>}
+      <img src={activeImage} alt={`${product.name} · imagem ${activeImageIndex + 1} de ${images.length}`} onClick={(event) => event.stopPropagation()}/>
+      {images.length > 1 && <button type="button" className="image-lightbox-nav next" onClick={(event) => { event.stopPropagation(); setActiveImageIndex((index) => (index + 1) % images.length); }} aria-label="Próxima imagem">›</button>}
+      {images.length > 1 && <span className="image-lightbox-count">{activeImageIndex + 1} / {images.length}</span>}
+    </div>}
   </section>;
 }
 

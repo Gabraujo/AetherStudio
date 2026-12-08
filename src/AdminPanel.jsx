@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArrowDown, ArrowLeft, ArrowUp, Ban, ImagePlus, PackageCheck, Pencil, Plus, RotateCcw, Save, ShoppingBag, Star, Trash2, X } from 'lucide-react';
+import { Archive, ArrowLeft, Ban, GripVertical, ImagePlus, PackageCheck, Pencil, Plus, RotateCcw, Save, ShoppingBag, Star, Trash2, X } from 'lucide-react';
 import { api } from './api.js';
 
 const emptyForm = {
-  name: '', category: 'Anime', description: '', price: '', compareAt: '', stock: '1', imageUrl: '', active: true,
+  name: '', category: 'Anime', description: '', price: '', compareAt: '', stock: '1', imageUrls: [], imageUrl: '', active: true,
 };
 const formatPrice = (cents) => (cents / 100).toFixed(2);
 const priceCents = (value) => Math.round(Number(value) * 100);
@@ -54,6 +54,7 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
   const [trackingCodes, setTrackingCodes] = useState({});
   const [fulfillmentSelections, setFulfillmentSelections] = useState({});
   const [updatingOrderId, setUpdatingOrderId] = useState(null);
+  const [draggedProductId, setDraggedProductId] = useState(null);
 
   async function refresh() {
     setLoading(true);
@@ -79,6 +80,19 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
     const nextOrder = [...currentOrder];
     [nextOrder[from], nextOrder[to]] = [nextOrder[to], nextOrder[from]];
     setCatalogOrderIds(nextOrder);
+  }
+
+  function moveCatalogProductTo(productId, targetId) {
+    if (!productId || !targetId || productId === targetId) return;
+    setCatalogOrderIds((current) => {
+      const order = current.length ? [...current] : products.map((product) => product.id);
+      const from = order.indexOf(productId);
+      const to = order.indexOf(targetId);
+      if (from < 0 || to < 0) return order;
+      const [movedProductId] = order.splice(from, 1);
+      order.splice(from < to ? to - 1 : to, 0, movedProductId);
+      return order;
+    });
   }
 
   async function saveCatalogOrder() {
@@ -227,6 +241,7 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
       compareAt: product.compareAtCents ? formatPrice(product.compareAtCents) : '',
       stock: String(product.stock),
       imageUrl: product.imageUrl || '',
+      imageUrls: product.images?.length ? [...product.images] : (product.imageUrl ? [product.imageUrl] : []),
       active: product.active,
     });
     setSection('products');
@@ -243,7 +258,8 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
       priceCents: priceCents(form.price),
       compareAtCents: form.compareAt ? priceCents(form.compareAt) : null,
       stock: Number(form.stock),
-      imageUrl: form.imageUrl.trim() || null,
+      imageUrl: (form.imageUrls[0] || form.imageUrl.trim()) || null,
+      imageUrls: form.imageUrls.length ? form.imageUrls : (form.imageUrl.trim() ? [form.imageUrl.trim()] : []),
       active: form.active,
     };
     try {
@@ -264,15 +280,27 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
   }
 
   async function uploadImage(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const payload = new FormData();
-    payload.append('image', file);
+    const files = [...(event.target.files || [])];
+    if (!files.length) return;
+    const remaining = 10 - form.imageUrls.length;
+    if (files.length > remaining) {
+      notify(`Cada figure pode ter até 10 imagens. Você ainda pode adicionar ${remaining}.`, 'error');
+      event.target.value = '';
+      return;
+    }
     setUploading(true);
     try {
-      const result = await api('/api/admin/uploads', { method: 'POST', body: payload });
-      setForm((current) => ({ ...current, imageUrl: result.imageUrl }));
-      notify('Imagem enviada com segurança.');
+      const uploaded = await Promise.all(files.map(async (file) => {
+        const payload = new FormData();
+        payload.append('image', file);
+        const result = await api('/api/admin/uploads', { method: 'POST', body: payload });
+        return result.imageUrl;
+      }));
+      setForm((current) => {
+        const imageUrls = [...current.imageUrls, ...uploaded];
+        return { ...current, imageUrls, imageUrl: imageUrls[0] || '' };
+      });
+      notify(`${uploaded.length} imagens enviadas com segurança.`);
     } catch (error) {
       notify(error.message, 'error');
     } finally {
@@ -280,7 +308,6 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
       event.target.value = '';
     }
   }
-
   function archive(product) {
     notify(`Remover “${product.name}” do catálogo?`, 'confirm', {
       label: 'Remover',
@@ -323,6 +350,7 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
           compareAtCents: product.compareAtCents,
           stock: product.stock,
           imageUrl: product.imageUrl,
+          imageUrls: product.images || (product.imageUrl ? [product.imageUrl] : []),
           active: true,
         },
       });
@@ -367,9 +395,9 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
           <label>Preço (R$)<input required type="number" min="0.01" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} placeholder="0,00"/></label>
           <label>Preço anterior (R$)<input type="number" min="0.01" step="0.01" value={form.compareAt} onChange={(event) => setForm({ ...form, compareAt: event.target.value })} placeholder="Opcional"/></label>
           <label>Estoque<input required type="number" min="0" step="1" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })}/></label>
-          <label className="span-all">Enviar imagem (JPG, PNG ou WebP · até 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadImage} disabled={uploading}/>{uploading && <small>Enviando imagem...</small>}</label>
-          <label className="span-all">Ou usar URL HTTPS<input type="url" value={form.imageUrl.startsWith('/uploads/') ? '' : form.imageUrl} onChange={(event) => setForm({ ...form, imageUrl: event.target.value })} placeholder="https://..."/></label>
-          {form.imageUrl && <div className="admin-image-preview"><img src={form.imageUrl} alt="Prévia da imagem da figure"/></div>}
+          <label className="span-all">Enviar imagens (JPG, PNG ou WebP; até 5 MB cada; máximo 10)<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={uploadImage} disabled={uploading || form.imageUrls.length >= 10}/>{uploading && <small>Enviando imagens...</small>}</label>
+          <label className="span-all">Ou adicionar URL HTTPS<input type="url" value={form.imageUrl.startsWith('/uploads/') ? '' : form.imageUrl} onChange={(event) => setForm((current) => { const imageUrls = [...current.imageUrls]; const url = event.target.value; if (url) { if (imageUrls.length) imageUrls[0] = url; else imageUrls.push(url); } else imageUrls.shift(); return { ...current, imageUrl: url, imageUrls }; })} placeholder="https://..."/></label>
+          {form.imageUrls.length > 0 && <div className="admin-image-gallery">{form.imageUrls.map((imageUrl, index) => <div className="admin-image-preview" key={`${imageUrl}-${index}`}><img src={imageUrl} alt={`Prévia ${index + 1} da figure`}/><span>{index === 0 ? 'CAPA DO CATÁLOGO' : `IMAGEM ${index + 1}`}</span><button type="button" className="icon-button danger" aria-label={`Remover imagem ${index + 1}`} onClick={() => setForm((current) => { const imageUrls = current.imageUrls.filter((_, imageIndex) => imageIndex !== index); return { ...current, imageUrls, imageUrl: imageUrls[0] || '' }; })}><X size={15}/></button></div>)}</div>}
           <label className="span-all">Descrição<textarea rows="3" maxLength="2000" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Detalhes da peça, escala, fabricante..."/></label>
           <label className="admin-publish"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })}/> Publicar no catálogo</label>
         </div>
@@ -377,11 +405,11 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
       </form>
 
       <div className="admin-list-heading"><h2>Figures cadastradas</h2><span>{products.filter((product) => product.active).length} ativas</span></div>
-      <div className="catalog-order-controls"><p>Use as setas para escolher a ordem em que as figures aparecem na vitrine.</p><div><button type="button" className="secondary" disabled={!catalogOrderChanged || catalogOrderSaving || loading} onClick={resetCatalogOrder}>Descartar</button><button type="button" className="add-button" disabled={!catalogOrderChanged || catalogOrderSaving || loading} onClick={saveCatalogOrder}>{catalogOrderSaving ? 'Salvando ordem...' : 'Salvar ordem'}</button></div></div>
-      {loading ? <p className="admin-empty">Carregando catálogo...</p> : products.length === 0 ? <p className="admin-empty">Nenhuma figure cadastrada.</p> : <div className="admin-list">{orderedProducts.map((product, index) => <article className={`admin-product ${product.active ? '' : 'archived'}`} key={product.id}>
+      <div className="catalog-order-controls"><p>Arraste cada linha pela alça para organizar a vitrine. Selecione a alça e use as setas do teclado para mover.</p><div><button type="button" className="secondary" disabled={!catalogOrderChanged || catalogOrderSaving || loading} onClick={resetCatalogOrder}>Descartar</button><button type="button" className="add-button" disabled={!catalogOrderChanged || catalogOrderSaving || loading} onClick={saveCatalogOrder}>{catalogOrderSaving ? 'Salvando ordem...' : 'Salvar ordem'}</button></div></div>
+      {loading ? <p className="admin-empty">Carregando catálogo...</p> : products.length === 0 ? <p className="admin-empty">Nenhuma figure cadastrada.</p> : <div className="admin-list">{orderedProducts.map((product) => <article className={`admin-product ${product.active ? '' : 'archived'} ${draggedProductId === product.id ? 'dragging' : ''}`} key={product.id} draggable={!catalogOrderSaving} onDragStart={(event) => { setDraggedProductId(product.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', product.id); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); moveCatalogProductTo(event.dataTransfer.getData('text/plain') || draggedProductId, product.id); setDraggedProductId(null); }} onDragEnd={() => setDraggedProductId(null)}>
         <div className={`admin-thumb ${product.category.toLowerCase()}`}>{product.imageUrl ? <img src={product.imageUrl} alt=""/> : <span className="sphere"/>}</div>
         <div className="admin-product-copy"><small>{product.category} · {product.active ? 'ATIVA' : 'FORA DO CATÁLOGO'}</small><b>{product.name}</b><span>{money(product.priceCents)} · {product.stock} em estoque</span></div>
-        <div className="admin-product-actions"><button type="button" className="icon-button" disabled={index===0||catalogOrderSaving} onClick={()=>moveCatalogProduct(product.id,-1)} aria-label={`Mover ${product.name} para cima`} title="Mover para cima"><ArrowUp size={15}/></button><button type="button" className="icon-button" disabled={index===orderedProducts.length-1||catalogOrderSaving} onClick={()=>moveCatalogProduct(product.id,1)} aria-label={`Mover ${product.name} para baixo`} title="Mover para baixo"><ArrowDown size={15}/></button><button type="button" className="icon-button" disabled={catalogOrderSaving} onClick={() => edit(product)} aria-label={`Editar ${product.name}`}><Pencil size={16}/></button>{product.active ? <button type="button" className="icon-button danger" disabled={catalogOrderSaving} onClick={() => archive(product)} aria-label={`Remover ${product.name} do catalogo`}><Archive size={16}/></button> : <button type="button" className="icon-button" disabled={catalogOrderSaving} onClick={() => restore(product)} aria-label={`Restaurar ${product.name}`}><RotateCcw size={16}/></button>}<button type="button" className="icon-button danger" disabled={catalogOrderSaving} onClick={() => destroyProduct(product)} aria-label={`Excluir permanentemente ${product.name}`} title="Excluir permanentemente"><Trash2 size={16}/></button></div>
+        <div className="admin-product-actions"><button type="button" className="icon-button catalog-drag-handle" disabled={catalogOrderSaving} aria-label="Arraste para reorganizar; use as setas do teclado" title="Arraste para reorganizar" onKeyDown={(event)=>{if(event.key==='ArrowUp'){event.preventDefault();moveCatalogProduct(product.id,-1);}if(event.key==='ArrowDown'){event.preventDefault();moveCatalogProduct(product.id,1);}}}><GripVertical size={17}/></button><button type="button" className="icon-button" disabled={catalogOrderSaving} onClick={() => edit(product)} aria-label={`Editar ${product.name}`}><Pencil size={16}/></button>{product.active ? <button type="button" className="icon-button danger" disabled={catalogOrderSaving} onClick={() => archive(product)} aria-label={`Remover ${product.name} do catalogo`}><Archive size={16}/></button> : <button type="button" className="icon-button" disabled={catalogOrderSaving} onClick={() => restore(product)} aria-label={`Restaurar ${product.name}`}><RotateCcw size={16}/></button>}<button type="button" className="icon-button danger" disabled={catalogOrderSaving} onClick={() => destroyProduct(product)} aria-label={`Excluir permanentemente ${product.name}`} title="Excluir permanentemente"><Trash2 size={16}/></button></div>
       </article>)}</div>}
     </>}
 

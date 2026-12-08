@@ -48,6 +48,20 @@ function renderEmail(template, payload) {
     };
   }
 
+  if (template === 'new-order-admin') {
+    const customerEmail = escapeHtml(payload.customerEmail);
+    const customerName = escapeHtml(payload.customerName);
+    const address = escapeHtml(payload.shippingAddress || 'Endereço não informado');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const itemText = items.map((item) => `${item.quantity}x ${item.name} (${brl(item.totalCents)})`).join('\n');
+    const itemHtml = items.map((item) => `<li>${escapeHtml(item.quantity)}× ${escapeHtml(item.name)} · <strong>${brl(item.totalCents)}</strong></li>`).join('');
+    return {
+      subject: `Novo pedido ${orderId} · Aether Studio`,
+      text: `Novo pedido recebido.\nPedido: ${orderId}\nCliente: ${payload.customerName} (${payload.customerEmail})\nTotal: ${total}\nItens:\n${itemText}\nEntrega: ${payload.shippingAddress}`,
+      html: emailLayout('Novo pedido recebido', `<p>O pedido <strong>#${orderId}</strong> foi criado.</p><p>Cliente: <strong>${customerName}</strong> · <a href="mailto:${customerEmail}">${customerEmail}</a></p><p>Total: <strong>${total}</strong></p><ul>${itemHtml}</ul><p>Endereço de entrega: ${address}</p>`),
+    };
+  }
+
   if (template === 'order-cancelled') {
     return {
       subject: `Pedido ${orderId} cancelado - Aether Studio`,
