@@ -31,6 +31,7 @@ const paymentStatuses = {
 };
 const fulfillmentStatuses = {
   not_paid: 'Aguardando pagamento',
+  production: 'Em produção',
   processing: 'Em separação',
   shipped: 'Enviado',
   delivered: 'Entregue',

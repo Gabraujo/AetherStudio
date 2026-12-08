@@ -245,7 +245,7 @@ function orderDto(order, items) {
     items: items.map((item) => ({
       productName: item.product_name,
       quantity: Number(item.quantity),
-      unitPriceCents: Number(item.unit_price_cents),
+      unitPriceCents: Number(item.unit_price_cents ?? item.unitPriceCents),
     })),
   };
 }
@@ -572,7 +572,7 @@ async function applyMercadoPagoPayment(client, order, payment) {
   }
   await client.query(
     `UPDATE orders SET status=$2,payment_status=$3,
-       fulfillment_status=CASE WHEN $3='approved' AND fulfillment_status='not_paid' THEN 'processing' ELSE fulfillment_status END,
+       fulfillment_status=CASE WHEN $3='approved' AND fulfillment_status='not_paid' THEN 'production' ELSE fulfillment_status END,
        payment_id=$4,
        payment_attempt_key=CASE WHEN $3 IN ('rejected','cancelled') THEN NULL ELSE payment_attempt_key END,
        payment_attempt_method=CASE WHEN $3 IN ('rejected','cancelled') THEN NULL ELSE payment_attempt_method END,
@@ -827,7 +827,7 @@ app.post('/api/payments/webhook', async (req, res) => {
         `UPDATE orders
          SET status = $2,
              payment_status = $3,
-             fulfillment_status = CASE WHEN $3='approved' AND fulfillment_status='not_paid' THEN 'processing' ELSE fulfillment_status END,
+             fulfillment_status = CASE WHEN $3='approved' AND fulfillment_status='not_paid' THEN 'production' ELSE fulfillment_status END,
              payment_id = CASE WHEN $4 THEN $5 ELSE payment_id END,
              payment_attempt_key = CASE WHEN $3 IN ('rejected', 'cancelled') THEN NULL ELSE payment_attempt_key END,
              payment_attempt_method = CASE WHEN $3 IN ('rejected', 'cancelled') THEN NULL ELSE payment_attempt_method END,
@@ -1023,7 +1023,7 @@ app.get('/api/admin/orders', requireUser, requireAdmin, async (_req, res) => {
 
 app.put('/api/admin/orders/:id/fulfillment', requireUser, requireAdmin, async (req, res) => {
   const data = parse(z.object({
-    status: z.enum(['processing', 'shipped', 'delivered']),
+    status: z.enum(['production', 'processing', 'shipped', 'delivered']),
     trackingCode: z.string().trim().max(100).optional().default(''),
   }), req.body);
   const updated = await inTransaction(async (client) => {
@@ -1044,7 +1044,7 @@ app.put('/api/admin/orders/:id/fulfillment', requireUser, requireAdmin, async (r
       "UPDATE orders SET fulfillment_status=$2, tracking_code=COALESCE(NULLIF($3, ''), tracking_code), updated_at=NOW() WHERE id=$1 RETURNING *",
       [order.id, data.status, data.trackingCode || null],
     );
-    const statusLabel = { processing: 'Pedido em separa\u00e7\u00e3o', shipped: 'Pedido enviado', delivered: 'Pedido entregue' }[data.status];
+    const statusLabel = { production: 'Pedido em produção', processing: 'Pedido em separação', shipped: 'Pedido enviado', delivered: 'Pedido entregue' }[data.status];
     await enqueueEmail(client, {
       eventKey: `fulfillment-update:${order.id}:${randomUUID()}`,
       recipient: order.customer_email,
