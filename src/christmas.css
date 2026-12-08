@@ -1,0 +1,80 @@
+.christmas-lights {
+  position: fixed;
+  z-index: 8;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 38px;
+  pointer-events: none;
+}
+
+.christmas-lights::before {
+  position: absolute;
+  top: -10px;
+  right: -2%;
+  left: -2%;
+  height: 34px;
+  border-bottom: 2px solid #536a42;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+  content: '';
+}
+
+.christmas-light {
+  position: absolute;
+  width: 8px;
+  height: 11px;
+  border: 1px solid #f5e3a0;
+  border-radius: 50% 50% 45% 45%;
+  background: #f4d878;
+  box-shadow: 0 0 9px 2px #f4d8788c;
+  animation: christmas-glow 2.8s ease-in-out infinite alternate;
+}
+
+.christmas-light:nth-child(4n + 2) {
+  border-color: #f1c0b8;
+  background: #d76558;
+  box-shadow: 0 0 9px 2px #d7655880;
+  animation-delay: -1.2s;
+}
+
+.christmas-light:nth-child(4n + 3) {
+  border-color: #c8ddae;
+  background: #80a56b;
+  box-shadow: 0 0 9px 2px #80a56b80;
+  animation-delay: -.7s;
+}
+
+.christmas-light:nth-child(4n) {
+  animation-delay: -1.8s;
+}
+
+.christmas-snow {
+  position: fixed;
+  z-index: 7;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: .24;
+  background-image:
+    radial-gradient(2px 2px at 18px 30px, #fff 98%, transparent),
+    radial-gradient(2px 2px at 110px 90px, #fff 98%, transparent),
+    radial-gradient(1.5px 1.5px at 70px 150px, #fff 98%, transparent);
+  background-size: 180px 180px, 240px 240px, 130px 130px;
+  animation: christmas-fall 24s linear infinite;
+}
+
+@keyframes christmas-glow {
+  from { filter: brightness(.78); }
+  to { filter: brightness(1.25); }
+}
+
+@keyframes christmas-fall {
+  to { background-position: 0 180px, 0 240px, 0 130px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-light,
+  .christmas-snow {
+    animation: none;
+  }
+}

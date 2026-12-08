@@ -2,6 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { ArrowRight, Camera, Check, ChevronDown, Mail, Menu, Minus, Plus, Search, ShoppingBag, UserRound, X } from 'lucide-react';
 import AdminPanel from './AdminPanel.jsx';
+import ChristmasDecor from './ChristmasDecor.jsx';
 import { api } from './api.js';
 import './style.css';
 
@@ -581,6 +582,7 @@ function App() {
   };
 
   return <>
+    <ChristmasDecor />
     <div className="announcement">Frete grátis em todas as figures · Parcele em até 12x</div>
     <header>
       <a href="/" onClick={goHome} className="header-brand" aria-label="Aether Studio — página inicial">AETHER</a>
