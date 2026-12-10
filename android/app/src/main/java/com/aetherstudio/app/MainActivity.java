@@ -2,6 +2,7 @@ package com.aetherstudio.app;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -79,11 +80,11 @@ public final class MainActivity extends Activity {
                                              FileChooserParams params) {
                 if (uploadCallback != null) uploadCallback.onReceiveValue(null);
                 uploadCallback = callback;
-                Intent intent = params.createIntent();
                 try {
+                    Intent intent = params.createIntent();
                     startActivityForResult(intent, FILE_CHOOSER_REQUEST);
                     return true;
-                } catch (ActivityNotFoundException exception) {
+                } catch (ActivityNotFoundException | IllegalArgumentException exception) {
                     uploadCallback = null;
                     callback.onReceiveValue(null);
                     Toast.makeText(MainActivity.this, "Nenhum seletor de arquivos disponível.",
@@ -113,9 +114,27 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST && uploadCallback != null) {
-            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-            uploadCallback.onReceiveValue(results);
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                if (results == null || results.length == 0) {
+                    ClipData selectedItems = data.getClipData();
+                    if (selectedItems != null && selectedItems.getItemCount() > 0) {
+                        results = new Uri[selectedItems.getItemCount()];
+                        for (int index = 0; index < selectedItems.getItemCount(); index++) {
+                            results[index] = selectedItems.getItemAt(index).getUri();
+                        }
+                    } else if (data.getData() != null) {
+                        results = new Uri[]{data.getData()};
+                    } else {
+                        Uri streamUri = data.getParcelableExtra(Intent.EXTRA_STREAM);
+                        if (streamUri != null) results = new Uri[]{streamUri};
+                    }
+                }
+            }
+            ValueCallback<Uri[]> callback = uploadCallback;
             uploadCallback = null;
+            callback.onReceiveValue(results);
         }
     }
 
