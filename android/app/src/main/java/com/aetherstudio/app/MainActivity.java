@@ -3,6 +3,7 @@ package com.aetherstudio.app;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.ClipData;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.CookieManager;
@@ -79,9 +80,12 @@ public final class MainActivity extends Activity {
                                              FileChooserParams params) {
                 if (uploadCallback != null) uploadCallback.onReceiveValue(null);
                 uploadCallback = callback;
-                Intent intent = params.createIntent();
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try {
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    startActivityForResult(Intent.createChooser(intent, "Selecionar imagem"), FILE_CHOOSER_REQUEST);
                     return true;
                 } catch (ActivityNotFoundException exception) {
                     uploadCallback = null;
@@ -112,8 +116,20 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FILE_CHOOSER_REQUEST && uploadCallback != null) {
-            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (uploadCallback == null) return;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ClipData selectedItems = data.getClipData();
+                if (selectedItems != null && selectedItems.getItemCount() > 0) {
+                    results = new Uri[selectedItems.getItemCount()];
+                    for (int index = 0; index < selectedItems.getItemCount(); index++) {
+                        results[index] = selectedItems.getItemAt(index).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
             uploadCallback.onReceiveValue(results);
             uploadCallback = null;
         }
