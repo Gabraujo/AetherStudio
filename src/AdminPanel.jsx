@@ -281,22 +281,24 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
   }
 
   async function uploadImage(event) {
-    const files = [...(event.target.files || [])];
+    const input = event.currentTarget;
+    const files = [...(input.files || [])];
     if (!files.length) return;
     const remaining = 10 - form.imageUrls.length;
     if (files.length > remaining) {
       notify(`Cada figure pode ter até 10 imagens. Você ainda pode adicionar ${remaining}.`, 'error');
-      event.target.value = '';
+      input.value = '';
       return;
     }
     setUploading(true);
     try {
-      const uploaded = await Promise.all(files.map(async (file) => {
+      const uploaded = [];
+      for (const file of files) {
         const payload = new FormData();
         payload.append('image', file);
         const result = await api('/api/admin/uploads', { method: 'POST', body: payload });
-        return result.imageUrl;
-      }));
+        uploaded.push(result.imageUrl);
+      }
       setForm((current) => {
         const imageUrls = [...current.imageUrls, ...uploaded];
         return { ...current, imageUrls, imageUrl: imageUrls[0] || '' };
@@ -306,7 +308,7 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
       notify(error.message, 'error');
     } finally {
       setUploading(false);
-      event.target.value = '';
+      input.value = '';
     }
   }
   function archive(product) {
@@ -396,7 +398,7 @@ export default function AdminPanel({ onClose, onChanged, notify }) {
           <label>Preço (R$)<input required type="number" min="0.01" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} placeholder="0,00"/></label>
           <label>Preço anterior (R$)<input type="number" min="0.01" step="0.01" value={form.compareAt} onChange={(event) => setForm({ ...form, compareAt: event.target.value })} placeholder="Opcional"/></label>
           <label>Estoque<input required type="number" min="0" step="1" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })}/></label>
-          <label className="span-all">Enviar imagens (JPG, PNG ou WebP; até 5 MB cada; máximo 10)<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={uploadImage} disabled={uploading || form.imageUrls.length >= 10}/>{uploading && <small>Enviando imagens...</small>}</label>
+          <label className="span-all">Enviar imagens (JPG, PNG, WebP, GIF, BMP ou TIFF; até 20 MB cada; máximo 10)<input type="file" accept="image/*" multiple onChange={uploadImage} disabled={uploading || form.imageUrls.length >= 10}/>{uploading && <small>Enviando imagens… elas aparecerão na prévia ao concluir.</small>}</label>
           <label className="span-all">Ou adicionar URL HTTPS<input type="url" value={form.imageUrl.startsWith('/uploads/') ? '' : form.imageUrl} onChange={(event) => setForm((current) => { const imageUrls = [...current.imageUrls]; const url = event.target.value; if (url) { if (imageUrls.length) imageUrls[0] = url; else imageUrls.push(url); } else imageUrls.shift(); return { ...current, imageUrl: url, imageUrls }; })} placeholder="https://..."/></label>
           {form.imageUrls.length > 0 && <div className="admin-image-gallery">{form.imageUrls.map((imageUrl, index) => <div className="admin-image-preview" key={`${imageUrl}-${index}`}><img src={imageUrl} alt={`Prévia ${index + 1} da figure`}/><span>{index === 0 ? 'CAPA DO CATÁLOGO' : `IMAGEM ${index + 1}`}</span><button type="button" className="icon-button danger" aria-label={`Remover imagem ${index + 1}`} onClick={() => setForm((current) => { const imageUrls = current.imageUrls.filter((_, imageIndex) => imageIndex !== index); return { ...current, imageUrls, imageUrl: imageUrls[0] || '' }; })}><X size={15}/></button></div>)}</div>}
           <label className="span-all">Descrição<textarea rows="3" maxLength="2000" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Detalhes da peça, escala, fabricante..."/></label>

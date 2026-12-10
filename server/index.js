@@ -186,10 +186,10 @@ const paymentAttemptSchema = z.object({
 });
 const imageUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
   fileFilter(_req, file, callback) {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-      const error = new Error('Envie uma imagem JPG, PNG ou WebP.');
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/tiff'].includes(file.mimetype)) {
+      const error = new Error('Formato não suportado. Envie JPG, PNG, WebP, GIF, BMP ou TIFF.');
       error.status = 400;
       return callback(error);
     }
@@ -375,12 +375,15 @@ app.post('/api/products/:id/reviews', requireUser, async (req, res) => {
 });
 
 app.post('/api/admin/uploads', requireUser, requireAdmin, imageUpload.single('image'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Selecione uma imagem JPG, PNG ou WebP.' });
+  if (!req.file) return res.status(400).json({ error: 'Selecione uma imagem JPG, PNG, WebP, GIF, BMP ou TIFF.' });
   const header = req.file.buffer.subarray(0, 12).toString('hex');
   const formats = [
     { mime: 'image/jpeg', extension: 'jpg', signature: (hex) => hex.startsWith('ffd8ff') },
     { mime: 'image/png', extension: 'png', signature: (hex) => hex.startsWith('89504e470d0a1a0a') },
-    { mime: 'image/webp', extension: 'webp', signature: (hex) => hex.startsWith('52494646') && hex.includes('57454250') },
+    { mime: 'image/webp', extension: 'webp', signature: (hex) => hex.startsWith('52494646') && req.file.buffer.subarray(8, 12).toString() === 'WEBP' },
+    { mime: 'image/gif', extension: 'gif', signature: (hex) => hex.startsWith('474946383761') || hex.startsWith('474946383961') },
+    { mime: 'image/bmp', extension: 'bmp', signature: (hex) => hex.startsWith('424d') },
+    { mime: 'image/tiff', extension: 'tiff', signature: (hex) => hex.startsWith('49492a00') || hex.startsWith('4d4d002a') },
   ];
   const type = formats.find((format) => format.mime === req.file.mimetype && format.signature(header));
   if (!type) return res.status(400).json({ error: 'O conteúdo do arquivo não corresponde a uma imagem permitida.' });
@@ -931,7 +934,7 @@ app.put('/api/admin/featured', requireUser, requireAdmin, async (req, res) => {
 app.post('/api/admin/products', requireUser, requireAdmin, async (req, res) => {
   const data = parse(productSchema, req.body);
   const imageUrls = data.imageUrls.length ? data.imageUrls : (data.imageUrl ? [data.imageUrl] : []);
-  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url))) {
+  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp|gif|bmp|tiff)$/i.test(url))) {
     return res.status(400).json({ error: 'Envie uma imagem ou use um endereço HTTPS.' });
   }
   const id = randomUUID();
@@ -950,7 +953,7 @@ app.post('/api/admin/products', requireUser, requireAdmin, async (req, res) => {
 app.put('/api/admin/products/:id', requireUser, requireAdmin, async (req, res) => {
   const data = parse(productSchema, req.body);
   const imageUrls = data.imageUrls.length ? data.imageUrls : (data.imageUrl ? [data.imageUrl] : []);
-  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url))) {
+  if (imageUrls.some((url) => !/^https:\/\//i.test(url) && !/^\/uploads\/[\w-]+\.(jpg|png|webp|gif|bmp|tiff)$/i.test(url))) {
     return res.status(400).json({ error: 'Envie uma imagem ou use um endereço HTTPS.' });
   }
   const { rows } = await pool.query(
@@ -977,7 +980,7 @@ app.delete('/api/admin/products/:id/permanent', requireUser, requireAdmin, async
     if (!product) return null;
     await client.query('DELETE FROM products WHERE id=$1', [req.params.id]);
     const candidates = [...new Set([product.image_url, ...(product.image_urls || [])])]
-      .filter((url) => url && /^\/uploads\/[\w-]+\.(jpg|png|webp)$/i.test(url));
+      .filter((url) => url && /^\/uploads\/[\w-]+\.(jpg|png|webp|gif|bmp|tiff)$/i.test(url));
     const unreferenced = [];
     for (const url of candidates) {
       const { rowCount } = await client.query(
@@ -1114,7 +1117,7 @@ if (existsSync(distDir)) {
 app.use((error, _req, res, _next) => {
   if (res.headersSent) return;
   if (error instanceof multer.MulterError) {
-    const message = error.code === 'LIMIT_FILE_SIZE' ? 'A imagem deve ter no máximo 5 MB.' : 'Não foi possível receber essa imagem.';
+    const message = error.code === 'LIMIT_FILE_SIZE' ? 'A imagem deve ter no máximo 20 MB.' : 'Não foi possível receber essa imagem.';
     return res.status(400).json({ error: message });
   }
   if (error.status && error.status < 500) return res.status(error.status).json({ error: error.message });
